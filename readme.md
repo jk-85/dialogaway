@@ -12,6 +12,8 @@ Lightweight, portable Windows utility that automatically dismisses recurring dia
 2. Select **Pick button (F8)**, hover over the target button, press F8 and confirm the rule.
 3. Set the delay and minimize to the tray to keep monitoring.
 
+Enable **Close program only to tray** to hide the window when closing it. Use **Exit** in the tray menu to quit.
+
 Only automate dialogs that are safe to dismiss.
 
 MIT License - see [LICENSE.txt](LICENSE.txt).

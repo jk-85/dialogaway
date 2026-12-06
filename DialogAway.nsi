@@ -61,7 +61,8 @@ Section "DialogAway (required)" SEC_MAIN
     SetOutPath "$INSTDIR"
     SetOverwrite on
     File "DialogAway.exe"
-    File "README.txt"
+    File "readme.md"
+    File "screenshot.png"
     File "LICENSE.txt"
     WriteUninstaller "$INSTDIR\Uninstall.exe"
     ; No elevation required; existing rules are never overwritten by setup.
@@ -97,6 +98,8 @@ Section "Uninstall"
     DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "DialogAway"
     keep_startup:
     Delete "$INSTDIR\DialogAway.exe"
+    Delete "$INSTDIR\readme.md"
+    Delete "$INSTDIR\screenshot.png"
     Delete "$INSTDIR\README.txt"
     Delete "$INSTDIR\LICENSE.txt"
     Delete "$INSTDIR\Uninstall.exe"

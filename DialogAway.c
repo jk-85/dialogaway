@@ -14,7 +14,7 @@
 #define MAX_SEEN 256
 #define MAX_MESSAGE 4096
 #define MAGIC 0x59415744UL
-#define VERSION 2
+#define VERSION 3
 #define DEFAULT_DELAY 250
 #define MAX_DELAY 600000
 #define ICON_ID 101
@@ -28,13 +28,14 @@
 #define ID_DELAY 107
 #define ID_APPLY 108
 #define ID_AUTOSTART 109
+#define ID_CLOSE_TO_TRAY 110
 #define WM_TRAY (WM_APP+1)
 #define TIMER_SCAN 1
 #define PICK_HOTKEY 1
 #define CLICK_INTERVAL 50
 #define CLIENT_W 328
-#define COMPACT_H 188
-#define EXPANDED_H 350
+#define COMPACT_H 208
+#define EXPANDED_H 370
 #define MAIN_STYLE (WS_OVERLAPPED|WS_CAPTION|WS_SYSMENU|WS_MINIMIZEBOX)
 
 /* SDK-free entry point uses these instead of a C runtime. */
@@ -65,7 +66,8 @@ static HWND mainWindow, listBox, details, statusLabel, pickButton, removeButton,
 static BOOL expanded=FALSE;
 static HINSTANCE instance;
 static HICON appIcon, smallIcon;
-static HWND delayEdit, applyButton, autostartCheck;
+static HWND delayEdit, applyButton, autostartCheck, closeToTrayCheck;
+static BOOL closeToTray=FALSE;
 static HFONT guiFont;
 static DWORD delayMs=DEFAULT_DELAY;
 static HANDLE mutexHandle;
@@ -208,25 +210,42 @@ static BOOL setupPaths(void) {
 static BOOL readExact(HANDLE f,void *buf,DWORD size) {DWORD n=0;return ReadFile(f,buf,size,&n,NULL)&&n==size;}
 static BOOL writeExact(HANDLE f,const void *buf,DWORD size) {DWORD n=0;return WriteFile(f,buf,size,&n,NULL)&&n==size;}
 static BOOL loadRules(void) {
-    HANDLE f; Header h; DWORD size; int i;
+    HANDLE f; Header h; DWORD size, traySetting=0; int i;
+    closeToTray=FALSE;
     if(!setupPaths()) return FALSE;
     f=CreateFileW(rulesPath,GENERIC_READ,FILE_SHARE_READ,NULL,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,NULL);
     if(f==INVALID_HANDLE_VALUE) return GetLastError()==ERROR_FILE_NOT_FOUND;
     size=GetFileSize(f,NULL);
     delayMs=DEFAULT_DELAY;
-    if(!readExact(f,&h,sizeof(h))||h.magic!=MAGIC||(h.version!=1&&h.version!=VERSION)||h.count>MAX_RULES||h.paused>1||size!=sizeof(h)+(h.version==VERSION?sizeof(DWORD):0)+h.count*sizeof(Rule)||(h.version==VERSION&&(!readExact(f,&delayMs,sizeof(delayMs))||delayMs>MAX_DELAY))||!readExact(f,rules,h.count*sizeof(Rule))) { CloseHandle(f);return FALSE; }
+    /* v1: rules only; v2: adds delay; v3: adds the close-to-tray flag. */
+    if(!readExact(f,&h,sizeof(h))||h.magic!=MAGIC||h.version<1||h.version>VERSION||h.count>MAX_RULES||h.paused>1||size!=sizeof(h)+(h.version-1)*sizeof(DWORD)+h.count*sizeof(Rule)||(h.version>=2&&(!readExact(f,&delayMs,sizeof(delayMs))||delayMs>MAX_DELAY))||(h.version>=3&&(!readExact(f,&traySetting,sizeof(traySetting))||traySetting>1))||!readExact(f,rules,h.count*sizeof(Rule))) { CloseHandle(f);return FALSE; }
     CloseHandle(f);
     for(i=0;i<(int)h.count;i++) {int j;if(!validRule(&rules[i]))return FALSE;for(j=0;j<i;j++)if(sameDialog(&rules[i],&rules[j]))return FALSE;}
-    ruleCount=(int)h.count;paused=h.paused!=0;return TRUE;
+    ruleCount=(int)h.count;paused=h.paused!=0;closeToTray=traySetting!=0;return TRUE;
 }
 static BOOL saveRules(void) {
-    HANDLE f;Header h;BOOL ok;
+    HANDLE f;Header h;BOOL ok;DWORD traySetting=closeToTray?1:0;
     if(!storageOK) return FALSE;
     h.magic=MAGIC;h.version=VERSION;h.count=(DWORD)ruleCount;h.paused=paused?1:0;
     f=CreateFileW(tempPath,GENERIC_WRITE,0,NULL,CREATE_ALWAYS,FILE_ATTRIBUTE_NORMAL,NULL); if(f==INVALID_HANDLE_VALUE) return FALSE;
-    ok=writeExact(f,&h,sizeof(h))&&writeExact(f,&delayMs,sizeof(delayMs))&&writeExact(f,rules,ruleCount*sizeof(Rule))&&FlushFileBuffers(f);CloseHandle(f);
+    ok=writeExact(f,&h,sizeof(h))&&writeExact(f,&delayMs,sizeof(delayMs))&&writeExact(f,&traySetting,sizeof(traySetting))&&writeExact(f,rules,ruleCount*sizeof(Rule))&&FlushFileBuffers(f);CloseHandle(f);
     if(ok) ok=MoveFileExW(tempPath,rulesPath,MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH);
     if(!ok) DeleteFileW(tempPath);return ok;
+}
+static void refreshCloseToTray(void) {
+    if(!closeToTrayCheck)return;
+    SendMessageW(closeToTrayCheck,BM_SETCHECK,closeToTray?BST_CHECKED:BST_UNCHECKED,0);
+    EnableWindow(closeToTrayCheck,storageOK);
+}
+static void applyCloseToTray(void) {
+    BOOL previous=closeToTray,wasEditing=editing;
+    if(!storageOK){refreshCloseToTray();return;}
+    closeToTray=SendMessageW(closeToTrayCheck,BM_GETCHECK,0,0)==BST_CHECKED;
+    if(closeToTray!=previous&&!saveRules()) {
+        closeToTray=previous;refreshCloseToTray();editing=TRUE;
+        errorBox(L"Could not save the close-to-tray setting.");editing=wasEditing;
+    }
+    refreshCloseToTray();
 }
 static void describe(const Rule *r,WCHAR *s,unsigned cap,BOOL full) {
     unsigned i; WCHAR c[2];s[0]=0;
@@ -388,6 +407,7 @@ static BOOL addTray(void) {
 }
 static void restore(void) {refreshAutostart();ShowWindow(mainWindow,SW_RESTORE);ShowWindow(mainWindow,SW_SHOW);SetForegroundWindow(mainWindow);}
 static void hideToTray(void) {if(picking) finishPick();if(trayAdded||addTray()) ShowWindow(mainWindow,SW_HIDE);else restore();}
+static void closeMainWindow(HWND h) {if(closeToTray)hideToTray();else DestroyWindow(h);}
 static void trayMenu(void) {POINT p;HMENU m=CreatePopupMenu();UINT cmd;if(!m)return;AppendMenuW(m,MF_STRING,ID_SHOW,L"Open DialogAway");AppendMenuW(m,MF_STRING,ID_PAUSE,paused?L"Resume monitoring":L"Pause monitoring");AppendMenuW(m,MF_SEPARATOR,0,NULL);AppendMenuW(m,MF_STRING,ID_EXIT,L"Exit");GetCursorPos(&p);SetForegroundWindow(mainWindow);cmd=(UINT)TrackPopupMenu(m,TPM_RETURNCMD|TPM_RIGHTBUTTON,p.x,p.y,0,mainWindow,NULL);DestroyMenu(m);PostMessageW(mainWindow,WM_NULL,0,0);if(cmd) PostMessageW(mainWindow,WM_COMMAND,cmd,0);}
 static HWND child(const WCHAR *cls,const WCHAR *label,DWORD ex,DWORD style,int x,int y,int w,int h,int id) {
     HWND c=CreateWindowExW(ex,cls,label,WS_CHILD|WS_VISIBLE|style,x,y,w,h,mainWindow,(HMENU)(ULONG_PTR)id,instance,NULL);if(c)SendMessageW(c,WM_SETFONT,(WPARAM)(guiFont?guiFont:GetStockObject(DEFAULT_GUI_FONT)),TRUE);return c;
@@ -430,22 +450,23 @@ static LRESULT CALLBACK wndProc(HWND h,UINT msg,WPARAM w,LPARAM l) {
         child(L"STATIC",L"0 = immediate",0,SS_NOPREFIX,216,43,104,17,0);
         child(L"STATIC",L"Saved rules",0,SS_NOPREFIX,8,63,116,17,0);
         autostartCheck=child(L"BUTTON",L"Autostart with Windows",0,WS_TABSTOP|BS_AUTOCHECKBOX,130,62,190,18,ID_AUTOSTART);
-        listBox=child(L"LISTBOX",L"",WS_EX_CLIENTEDGE,WS_TABSTOP|WS_VSCROLL|WS_HSCROLL|LBS_NOTIFY|LBS_NOINTEGRALHEIGHT,8,80,312,68,ID_LIST);
-        statusLabel=child(L"STATIC",L"",0,SS_NOPREFIX,8,152,312,32,0);
-        detailsLabel=child(L"STATIC",L"Selected rule details",0,SS_NOPREFIX,8,191,312,18,0);
-        details=child(L"EDIT",L"",WS_EX_CLIENTEDGE,ES_MULTILINE|ES_READONLY|ES_AUTOVSCROLL|WS_VSCROLL|WS_TABSTOP,8,211,312,100,0);
-        actionLabel=child(L"STATIC",L"",0,SS_NOPREFIX,8,315,312,32,0);
-        if(!pickButton||!removeButton||!pauseButton||!detailsButton||!listBox||!details||!detailsLabel||!actionLabel||!statusLabel||!delayEdit||!applyButton||!autostartCheck)return -1;
+        closeToTrayCheck=child(L"BUTTON",L"Close program only to tray",0,WS_TABSTOP|BS_AUTOCHECKBOX,130,80,190,18,ID_CLOSE_TO_TRAY);
+        listBox=child(L"LISTBOX",L"",WS_EX_CLIENTEDGE,WS_TABSTOP|WS_VSCROLL|WS_HSCROLL|LBS_NOTIFY|LBS_NOINTEGRALHEIGHT,8,100,312,68,ID_LIST);
+        statusLabel=child(L"STATIC",L"",0,SS_NOPREFIX,8,172,312,32,0);
+        detailsLabel=child(L"STATIC",L"Selected rule details",0,SS_NOPREFIX,8,211,312,18,0);
+        details=child(L"EDIT",L"",WS_EX_CLIENTEDGE,ES_MULTILINE|ES_READONLY|ES_AUTOVSCROLL|WS_VSCROLL|WS_TABSTOP,8,231,312,100,0);
+        actionLabel=child(L"STATIC",L"",0,SS_NOPREFIX,8,335,312,32,0);
+        if(!pickButton||!removeButton||!pauseButton||!detailsButton||!listBox||!details||!detailsLabel||!actionLabel||!statusLabel||!delayEdit||!applyButton||!autostartCheck||!closeToTrayCheck)return -1;
         ShowWindow(detailsLabel,SW_HIDE);ShowWindow(details,SW_HIDE);ShowWindow(actionLabel,SW_HIDE);
-        setDelayEdit();refreshAutostart();refreshList(ruleCount?0:-1);return 0;
+        setDelayEdit();refreshAutostart();refreshCloseToTray();refreshList(ruleCount?0:-1);return 0;
     case WM_COMMAND:
-        switch(LOWORD(w)) {case ID_PICK:startPick();break;case ID_REMOVE:removeRule();break;case ID_PAUSE:togglePause();break;case ID_DETAILS:toggleDetails();break;case ID_LIST:if(HIWORD(w)==LBN_SELCHANGE)updateDetails();break;case ID_SHOW:restore();break;case ID_EXIT:DestroyWindow(h);break;case ID_APPLY:applyDelay();break;case ID_AUTOSTART:if(HIWORD(w)==BN_CLICKED)applyAutostart();break;}
+        switch(LOWORD(w)) {case ID_PICK:startPick();break;case ID_REMOVE:removeRule();break;case ID_PAUSE:togglePause();break;case ID_DETAILS:toggleDetails();break;case ID_LIST:if(HIWORD(w)==LBN_SELCHANGE)updateDetails();break;case ID_SHOW:restore();break;case ID_EXIT:DestroyWindow(h);break;case ID_APPLY:applyDelay();break;case ID_AUTOSTART:if(HIWORD(w)==BN_CLICKED)applyAutostart();break;case ID_CLOSE_TO_TRAY:if(HIWORD(w)==BN_CLICKED)applyCloseToTray();break;}
         return 0;
     case WM_HOTKEY:if(w==PICK_HOTKEY)capture();return 0;
     case WM_TIMER:if(w==TIMER_SCAN)scan();return 0;
     case WM_SIZE:if(w==SIZE_MINIMIZED)hideToTray();return 0;
     case WM_TRAY:if(l==WM_LBUTTONUP||l==WM_LBUTTONDBLCLK)restore();else if(l==WM_RBUTTONUP)trayMenu();return 0;
-    case WM_CLOSE:DestroyWindow(h);return 0;
+    case WM_CLOSE:closeMainWindow(h);return 0;
     case WM_DESTROY:KillTimer(h,TIMER_SCAN);UnregisterHotKey(h,PICK_HOTKEY);if(trayAdded)Shell_NotifyIconW(NIM_DELETE,&tray);if(guiFont)DeleteObject(guiFont);PostQuitMessage(0);return 0;
     default:return DefWindowProcW(h,msg,w,l);
     }

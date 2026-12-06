@@ -34,10 +34,10 @@ HWND GetParent(HWND h){return ((Fake*)h)->parent;}
 HWND GetAncestor(HWND h,UINT f){(void)f;while(((Fake*)h)->parent)h=((Fake*)h)->parent;return h;}
 BOOL PostMessageW(HWND h,UINT m,WPARAM w,LPARAM l){if(!allowPost){blocked++;return FALSE;}posted++;lastTarget=h;lastMsg=m;lastW=w;lastL=l;return TRUE;}
 BOOL SetWindowTextW(HWND h,LPCWSTR s){(void)h;(void)s;return TRUE;}
-/* File API mocks: exercise the exact v1 and v2 binary configuration formats. */
-static unsigned char disk[sizeof(Header)+sizeof(DWORD)+2*sizeof(Rule)], temporary[sizeof(disk)];
+/* File API mocks: exercise the exact v1, v2 and v3 binary configuration formats. */
+static unsigned char disk[sizeof(Header)+2*sizeof(DWORD)+2*sizeof(Rule)], temporary[sizeof(disk)];
 static DWORD diskSize, tempSize, readOffset, mockError;
-static int diskExists=0, readHandle, writeHandle;
+static int diskExists=0, readHandle, writeHandle, failSave;
 static const WCHAR *modulePath=L"C:\\Test Folder\\DialogAway.exe";
 DWORD GetModuleFileNameW(HINSTANCE h,LPWSTR s,DWORD n){(void)h;if(length(modulePath)>=n)return n;copy(s,n,modulePath);return length(s);}
 DWORD GetLastError(void){return mockError;}
@@ -46,17 +46,22 @@ DWORD GetFileSize(HANDLE h,DWORD *high){(void)h;(void)high;return diskSize;}
 BOOL ReadFile(HANDLE h,LPVOID buf,DWORD size,DWORD *n,LPVOID overlapped){(void)overlapped;assert(h==&readHandle);if(size>diskSize-readOffset)size=diskSize-readOffset;memcpy(buf,disk+readOffset,size);readOffset+=size;*n=size;return TRUE;}
 BOOL WriteFile(HANDLE h,LPCVOID buf,DWORD size,DWORD *n,LPVOID overlapped){(void)overlapped;assert(h==&writeHandle);if(size>sizeof(temporary)-tempSize)return FALSE;memcpy(temporary+tempSize,buf,size);tempSize+=size;*n=size;return TRUE;}
 BOOL FlushFileBuffers(HANDLE h){assert(h==&writeHandle);return TRUE;}
-BOOL MoveFileExW(LPCWSTR a,LPCWSTR b,DWORD flags){(void)a;(void)b;(void)flags;memcpy(disk,temporary,tempSize);diskSize=tempSize;diskExists=1;return TRUE;}
+BOOL MoveFileExW(LPCWSTR a,LPCWSTR b,DWORD flags){(void)a;(void)b;(void)flags;if(failSave)return FALSE;memcpy(disk,temporary,tempSize);diskSize=tempSize;diskExists=1;return TRUE;}
 BOOL DeleteFileW(LPCWSTR p){(void)p;return TRUE;}
 static void testStorage(void){
-    Header h={MAGIC,1,1,1};Rule original=rules[0];DWORD bad=MAX_DELAY+1;
+    Header h={MAGIC,1,1,1};Rule original=rules[0];DWORD bad=MAX_DELAY+1,d=750,invalidFlag=2;
     assert(sizeof(Header)==16&&sizeof(Rule)==11788&&sizeof(DWORD)==4);
+    closeToTray=TRUE;diskExists=0;assert(loadRules()&&!closeToTray);
     memcpy(disk,&h,sizeof(h));memcpy(disk+sizeof(h),&original,sizeof(original));diskSize=sizeof(h)+sizeof(original);diskExists=1;
-    ruleCount=0;delayMs=9999;paused=FALSE;assert(loadRules());assert(ruleCount==1&&delayMs==DEFAULT_DELAY&&paused&&sameRule(&original,&rules[0]));
-    delayMs=1500;paused=FALSE;assert(saveRules());memcpy(&h,disk,sizeof(h));assert(h.version==VERSION&&diskSize==sizeof(h)+sizeof(DWORD)+sizeof(Rule));
-    ruleCount=0;delayMs=0;paused=TRUE;assert(loadRules());assert(ruleCount==1&&delayMs==1500&&!paused&&sameRule(&original,&rules[0]));
-    memcpy(disk+sizeof(h),&bad,sizeof(bad));assert(!loadRules());
-    puts("PASS: v1 rule migration, v2 saved delay and rule roundtrip, rejection of out-of-range stored delay.");
+    ruleCount=0;delayMs=9999;paused=FALSE;closeToTray=TRUE;assert(loadRules());assert(ruleCount==1&&delayMs==DEFAULT_DELAY&&paused&&!closeToTray&&sameRule(&original,&rules[0]));
+    h.version=2;memcpy(disk,&h,sizeof(h));memcpy(disk+sizeof(h),&d,sizeof(d));memcpy(disk+sizeof(h)+sizeof(d),&original,sizeof(original));diskSize=sizeof(h)+sizeof(d)+sizeof(original);
+    closeToTray=TRUE;assert(loadRules()&&delayMs==750&&paused&&!closeToTray&&sameRule(&original,&rules[0]));
+    delayMs=1500;paused=FALSE;closeToTray=TRUE;assert(saveRules());memcpy(&h,disk,sizeof(h));assert(h.version==VERSION&&diskSize==sizeof(h)+2*sizeof(DWORD)+sizeof(Rule));
+    ruleCount=0;delayMs=0;paused=TRUE;closeToTray=FALSE;assert(loadRules());assert(ruleCount==1&&delayMs==1500&&!paused&&closeToTray&&sameRule(&original,&rules[0]));
+    closeToTray=FALSE;assert(saveRules());closeToTray=TRUE;assert(loadRules()&&!closeToTray);
+    memcpy(disk+sizeof(h)+sizeof(DWORD),&invalidFlag,sizeof(invalidFlag));assert(!loadRules()&&!closeToTray);
+    assert(saveRules());memcpy(disk+sizeof(h),&bad,sizeof(bad));assert(!loadRules());
+    puts("PASS: v1/v2 migration, v3 delay/rules/close-to-tray roundtrip, rejection of invalid delay and tray flag.");
 }
 /* Registry mocks exercise the exact user startup value without touching a real registry. */
 static int keyHandle, keyExists, valueExists, denied, denyWrites;
@@ -85,6 +90,33 @@ static void testAutostart(void){
     for(i=0;i<255;i++)longPath[i]=L'a';longPath[i]=0;modulePath=longPath;assert(!startupCommand(cmd,COUNT(cmd))&&!setAutostart(TRUE)&&getAutostart()==STARTUP_UNKNOWN);
     modulePath=L"C:\\Test Folder\\DialogAway.exe";
     puts("PASS: opt-in startup, quoted path, registry persistence/readback, other-installation ownership, access failures, malformed values, length limit.");
+}
+/* Window API mocks for the checkbox and close behavior, including tray failure. */
+static int mockCheck,checkEnabled,shown,hidden,destroyed,notifyOK=1,errors,checkHandle;
+LRESULT SendMessageW(HWND h,UINT m,WPARAM w,LPARAM l){(void)l;if(h==closeToTrayCheck){if(m==BM_GETCHECK)return mockCheck;if(m==BM_SETCHECK)mockCheck=(int)w;}return 0;}
+BOOL EnableWindow(HWND h,BOOL enabled){if(h==closeToTrayCheck)checkEnabled=enabled;return TRUE;}
+int MessageBoxW(HWND h,LPCWSTR text,LPCWSTR caption,UINT flags){(void)h;(void)text;(void)caption;(void)flags;errors++;return 0;}
+BOOL ShowWindow(HWND h,int cmd){assert(h==mainWindow);if(cmd==SW_HIDE)hidden++;else shown++;return TRUE;}
+BOOL DestroyWindow(HWND h){assert(h==mainWindow);destroyed++;return TRUE;}
+BOOL SetForegroundWindow(HWND h){assert(h==mainWindow);return TRUE;}
+BOOL Shell_NotifyIconW(DWORD msg,void *data){(void)data;assert(msg==NIM_ADD);return notifyOK;}
+BOOL UnregisterHotKey(HWND h,int id){(void)h;(void)id;return TRUE;}
+HDC GetDC(HWND h){(void)h;return NULL;}
+int ReleaseDC(HWND h,HDC dc){(void)h;(void)dc;return 0;}
+HGDIOBJ SelectObject(HDC dc,HGDIOBJ obj){(void)dc;(void)obj;return NULL;}
+BOOL GetTextExtentPoint32W(HDC dc,LPCWSTR t,int n,SIZE *size){(void)dc;(void)t;(void)n;(void)size;return FALSE;}
+static void testCloseToTray(void){
+    mainWindow=&dialog;closeToTrayCheck=&checkHandle;storageOK=TRUE;closeToTray=FALSE;delayMs=250;paused=FALSE;
+    refreshCloseToTray();assert(mockCheck==BST_UNCHECKED&&checkEnabled);
+    mockCheck=BST_CHECKED;applyCloseToTray();assert(closeToTray&&mockCheck==BST_CHECKED);closeToTray=FALSE;assert(loadRules()&&closeToTray);
+    failSave=1;mockCheck=BST_UNCHECKED;applyCloseToTray();assert(closeToTray&&mockCheck==BST_CHECKED&&errors==1);failSave=0;
+    trayAdded=TRUE;closeMainWindow(mainWindow);assert(hidden==1&&destroyed==0&&shown==0);
+    trayAdded=FALSE;closeMainWindow(mainWindow);assert(trayAdded&&hidden==2&&destroyed==0);
+    trayAdded=FALSE;notifyOK=0;closeMainWindow(mainWindow);assert(!trayAdded&&hidden==2&&destroyed==0&&shown==2);notifyOK=1;
+    mockCheck=BST_UNCHECKED;applyCloseToTray();assert(!closeToTray&&mockCheck==BST_UNCHECKED);closeToTray=TRUE;assert(loadRules()&&!closeToTray);
+    closeMainWindow(mainWindow);assert(destroyed==1&&hidden==2);
+    storageOK=FALSE;mockCheck=BST_CHECKED;applyCloseToTray();assert(!closeToTray&&mockCheck==BST_UNCHECKED&&!checkEnabled);storageOK=TRUE;
+    puts("PASS: close-to-tray checkbox persistence, failed-save rollback, hide/close behavior and tray-icon failure fallback.");
 }
 int main(void){
     Rule *r=&rules[0];ruleCount=1;delayMs=0;
@@ -120,5 +152,6 @@ int main(void){
     {DWORD d;assert(parseDelay(L"0",&d)&&d==0);assert(parseDelay(L"600000",&d)&&d==600000);assert(!parseDelay(L"600001",&d));assert(!parseDelay(L"",&d));assert(!parseDelay(L"-1",&d));assert(!parseDelay(L"10x",&d));}
     testStorage();
     testAutostart();
+    testCloseToTray();
     puts("PASS: exact matching, ambiguous/disabled targets, pause/picker, one attempt per visible dialog, retry after hide, blocked/standard/custom dispatch, duplicate rules, delay boundary, continuity, pause/reset, tick rollover and input validation.");return 0;
 }
