@@ -1,0 +1,233 @@
+/* Minimal 32-bit Win32 declarations for the SDK-free cross-build. */
+#ifndef MINIWIN_H
+#define MINIWIN_H
+#ifdef DIALOGAWAY_HOST_TEST
+#define WINAPI
+#define CALLBACK
+#define API extern
+#else
+#define WINAPI __stdcall
+#define CALLBACK __stdcall
+#define API __declspec(dllimport)
+#endif
+#ifdef DIALOGAWAY_HOST_TEST
+#include <stdint.h>
+typedef uint32_t DWORD; typedef int32_t LONG;
+#else
+typedef unsigned long DWORD; typedef long LONG;
+#endif
+typedef int BOOL; typedef unsigned int UINT; typedef unsigned long ULONG_PTR; typedef unsigned long DWORD_PTR; typedef unsigned long WPARAM; typedef long LPARAM; typedef long LRESULT; typedef unsigned short WORD; typedef unsigned short WCHAR; typedef void *HANDLE; typedef HANDLE HWND; typedef HANDLE HINSTANCE; typedef HANDLE HICON; typedef HANDLE HCURSOR; typedef HANDLE HBRUSH; typedef HANDLE HMENU; typedef HANDLE HFONT; typedef HANDLE HGDIOBJ; typedef HANDLE HDC; typedef HANDLE HKEY; typedef unsigned short ATOM; typedef const WCHAR *LPCWSTR; typedef WCHAR *LPWSTR; typedef void *LPVOID; typedef const void *LPCVOID;
+#define NULL ((void*)0)
+#define TRUE 1
+#define FALSE 0
+#define LOWORD(x) ((WORD)((ULONG_PTR)(x)&0xffff))
+#define HIWORD(x) ((WORD)(((ULONG_PTR)(x)>>16)&0xffff))
+#define MAKEWPARAM(l,h) ((WPARAM)((WORD)(l)|((DWORD)(WORD)(h)<<16)))
+#define MAX_PATH 260
+#define INVALID_HANDLE_VALUE ((HANDLE)-1)
+typedef struct { LONG x,y; } POINT;
+typedef struct { LONG left,top,right,bottom; } RECT;
+typedef struct { LONG cx,cy; } SIZE;
+typedef struct { HWND hwnd; UINT message; WPARAM wParam; LPARAM lParam; DWORD time; POINT pt; DWORD lPrivate; } MSG;
+typedef LRESULT (CALLBACK *WNDPROC)(HWND,UINT,WPARAM,LPARAM);
+typedef BOOL (CALLBACK *WNDENUMPROC)(HWND,LPARAM);
+typedef struct { UINT cbSize,style; WNDPROC lpfnWndProc; int cbClsExtra,cbWndExtra; HINSTANCE hInstance; HICON hIcon; HCURSOR hCursor; HBRUSH hbrBackground; LPCWSTR lpszMenuName,lpszClassName; HICON hIconSm; } WNDCLASSEXW;
+/* Only v1 tray fields are required; cbSize is the size through szTip[64]. */
+typedef struct { DWORD cbSize; HWND hWnd; UINT uID,uFlags,uCallbackMessage; HICON hIcon; WCHAR szTip[64]; } NOTIFYICONDATA_V1W;
+API HINSTANCE WINAPI GetModuleHandleW(LPCWSTR);
+API DWORD WINAPI GetModuleFileNameW(HINSTANCE,LPWSTR,DWORD);
+API HANDLE WINAPI OpenProcess(DWORD,BOOL,DWORD);
+API BOOL WINAPI QueryFullProcessImageNameW(HANDLE,DWORD,LPWSTR,DWORD*);
+API BOOL WINAPI CloseHandle(HANDLE);
+API DWORD WINAPI GetLastError(void);
+API DWORD WINAPI GetCurrentProcessId(void);
+API int WINAPI CompareStringOrdinal(LPCWSTR,int,LPCWSTR,int,BOOL);
+API HANDLE WINAPI CreateMutexW(LPVOID,BOOL,LPCWSTR);
+API HANDLE WINAPI CreateFileW(LPCWSTR,DWORD,DWORD,LPVOID,DWORD,DWORD,HANDLE);
+API BOOL WINAPI ReadFile(HANDLE,LPVOID,DWORD,DWORD*,LPVOID);
+API BOOL WINAPI WriteFile(HANDLE,LPCVOID,DWORD,DWORD*,LPVOID);
+API BOOL WINAPI FlushFileBuffers(HANDLE);
+API DWORD WINAPI GetFileSize(HANDLE,DWORD*);
+API BOOL WINAPI MoveFileExW(LPCWSTR,LPCWSTR,DWORD);
+API BOOL WINAPI DeleteFileW(LPCWSTR);
+API DWORD WINAPI GetTickCount(void);
+API LPWSTR WINAPI GetCommandLineW(void);
+API void WINAPI ExitProcess(UINT);
+API ATOM WINAPI RegisterClassExW(const WNDCLASSEXW*);
+API HWND WINAPI CreateWindowExW(DWORD,LPCWSTR,LPCWSTR,DWORD,int,int,int,int,HWND,HMENU,HINSTANCE,LPVOID);
+API LRESULT WINAPI DefWindowProcW(HWND,UINT,WPARAM,LPARAM);
+API BOOL WINAPI ShowWindow(HWND,int);
+API BOOL WINAPI UpdateWindow(HWND);
+API BOOL WINAPI AdjustWindowRectEx(RECT*,DWORD,BOOL,DWORD);
+API BOOL WINAPI SetWindowPos(HWND,HWND,int,int,int,int,UINT);
+API HDC WINAPI GetDC(HWND);
+API int WINAPI ReleaseDC(HWND,HDC);
+API BOOL WINAPI DestroyWindow(HWND);
+API BOOL WINAPI SetWindowTextW(HWND,LPCWSTR);
+API LRESULT WINAPI SendMessageW(HWND,UINT,WPARAM,LPARAM);
+API LRESULT WINAPI SendMessageTimeoutW(HWND,UINT,WPARAM,LPARAM,UINT,UINT,DWORD_PTR*);
+API BOOL WINAPI PostMessageW(HWND,UINT,WPARAM,LPARAM);
+API int WINAPI GetWindowTextW(HWND,LPWSTR,int);
+API int WINAPI GetClassNameW(HWND,LPWSTR,int);
+API int WINAPI GetDlgCtrlID(HWND);
+API LONG WINAPI GetWindowLongW(HWND,int);
+API HWND WINAPI GetAncestor(HWND,UINT);
+API HWND WINAPI GetParent(HWND);
+API BOOL WINAPI IsWindowVisible(HWND);
+API BOOL WINAPI IsWindowEnabled(HWND);
+API BOOL WINAPI IsIconic(HWND);
+API BOOL WINAPI IsWindow(HWND);
+API BOOL WINAPI EnumWindows(WNDENUMPROC,LPARAM);
+API BOOL WINAPI EnumChildWindows(HWND,WNDENUMPROC,LPARAM);
+API DWORD WINAPI GetWindowThreadProcessId(HWND,DWORD*);
+API HWND WINAPI WindowFromPoint(POINT);
+API BOOL WINAPI GetCursorPos(POINT*);
+API BOOL WINAPI RegisterHotKey(HWND,int,UINT,UINT);
+API BOOL WINAPI UnregisterHotKey(HWND,int);
+API UINT WINAPI RegisterWindowMessageW(LPCWSTR);
+API UINT WINAPI SetTimer(HWND,UINT,UINT,LPVOID);
+API BOOL WINAPI KillTimer(HWND,UINT);
+API BOOL WINAPI GetMessageW(MSG*,HWND,UINT,UINT);
+API BOOL WINAPI TranslateMessage(const MSG*);
+API LRESULT WINAPI DispatchMessageW(const MSG*);
+API void WINAPI PostQuitMessage(int);
+API HICON WINAPI LoadIconW(HINSTANCE,LPCWSTR);
+API HCURSOR WINAPI LoadCursorW(HINSTANCE,LPCWSTR);
+API int WINAPI MessageBoxW(HWND,LPCWSTR,LPCWSTR,UINT);
+API BOOL WINAPI EnableWindow(HWND,BOOL);
+API BOOL WINAPI SetForegroundWindow(HWND);
+API HMENU WINAPI CreatePopupMenu(void);
+API BOOL WINAPI AppendMenuW(HMENU,UINT,UINT,LPCWSTR);
+API BOOL WINAPI TrackPopupMenu(HMENU,UINT,int,int,int,HWND,LPVOID);
+API BOOL WINAPI DestroyMenu(HMENU);
+API HWND WINAPI FindWindowW(LPCWSTR,LPCWSTR);
+API HANDLE WINAPI LoadImageW(HINSTANCE,LPCWSTR,UINT,int,int,UINT);
+API int WINAPI GetSystemMetrics(int);
+API DWORD WINAPI GetSysColor(int);
+API HBRUSH WINAPI GetSysColorBrush(int);
+API HGDIOBJ WINAPI GetStockObject(int);
+API HFONT WINAPI CreateFontW(int,int,int,int,int,DWORD,DWORD,DWORD,DWORD,DWORD,DWORD,DWORD,DWORD,LPCWSTR);
+API BOOL WINAPI DeleteObject(HGDIOBJ);
+API HGDIOBJ WINAPI SelectObject(HDC,HGDIOBJ);
+API BOOL WINAPI GetTextExtentPoint32W(HDC,LPCWSTR,int,SIZE*);
+API DWORD WINAPI SetBkColor(HDC,DWORD);
+API DWORD WINAPI SetTextColor(HDC,DWORD);
+API BOOL WINAPI Shell_NotifyIconW(DWORD,void*);
+API LONG WINAPI RegOpenKeyExW(HKEY,LPCWSTR,DWORD,DWORD,HKEY*);
+API LONG WINAPI RegCreateKeyExW(HKEY,LPCWSTR,DWORD,LPWSTR,DWORD,DWORD,LPVOID,HKEY*,DWORD*);
+API LONG WINAPI RegQueryValueExW(HKEY,LPCWSTR,DWORD*,DWORD*,unsigned char*,DWORD*);
+API LONG WINAPI RegSetValueExW(HKEY,LPCWSTR,DWORD,DWORD,const unsigned char*,DWORD);
+API LONG WINAPI RegDeleteValueW(HKEY,LPCWSTR);
+API LONG WINAPI RegCloseKey(HKEY);
+#define HKEY_CURRENT_USER ((HKEY)(ULONG_PTR)0x80000001UL)
+#define REG_SZ 1
+#define REG_OPTION_NON_VOLATILE 0
+#define KEY_QUERY_VALUE 1
+#define KEY_SET_VALUE 2
+#define ERROR_SUCCESS 0
+#define ERROR_MORE_DATA 234
+#define ERROR_ACCESS_DENIED 5
+#define BS_AUTOCHECKBOX 3
+#define BM_GETCHECK 0xf0
+#define BM_SETCHECK 0xf1
+#define BST_UNCHECKED 0
+#define BST_CHECKED 1
+#define BN_CLICKED 0
+#define WS_OVERLAPPED 0x00000000L
+#define WS_CAPTION 0x00c00000L
+#define WS_SYSMENU 0x00080000L
+#define WS_MINIMIZEBOX 0x00020000L
+#define WS_CHILD 0x40000000L
+#define WS_VISIBLE 0x10000000L
+#define WS_TABSTOP 0x00010000L
+#define WS_VSCROLL 0x00200000L
+#define WS_HSCROLL 0x00100000L
+#define SWP_NOMOVE 0x0002
+#define SWP_NOZORDER 0x0004
+#define SWP_NOACTIVATE 0x0010
+#define WS_BORDER 0x00800000L
+#define WS_EX_CLIENTEDGE 0x00000200L
+#define LBS_NOTIFY 1
+#define LBS_NOINTEGRALHEIGHT 0x0100
+#define ES_MULTILINE 4
+#define ES_NUMBER 0x2000
+#define ES_AUTOHSCROLL 0x80
+#define EM_SETLIMITTEXT 0xc5
+#define ES_READONLY 0x0800
+#define ES_AUTOVSCROLL 0x0040
+#define SS_NOPREFIX 0x80
+#define BS_PUSHBUTTON 0
+#define WM_CTLCOLORSTATIC 0x138
+#define WM_CREATE 1
+#define WM_DESTROY 2
+#define WM_SIZE 5
+#define WM_CLOSE 0x10
+#define WM_GETTEXT 0x0d
+#define WM_SETFONT 0x30
+#define WM_COMMAND 0x111
+#define WM_TIMER 0x113
+#define WM_HOTKEY 0x312
+#define WM_APP 0x8000
+#define WM_LBUTTONUP 0x202
+#define WM_LBUTTONDBLCLK 0x203
+#define WM_RBUTTONUP 0x205
+#define WM_NULL 0
+#define BM_CLICK 0xf5
+#define LB_ADDSTRING 0x180
+#define LB_RESETCONTENT 0x184
+#define LB_SETCURSEL 0x186
+#define LB_GETCURSEL 0x188
+#define LB_SETHORIZONTALEXTENT 0x194
+#define LBN_SELCHANGE 1
+#define LB_ERR (-1)
+#define SW_HIDE 0
+#define SW_SHOW 5
+#define SW_RESTORE 9
+#define SIZE_MINIMIZED 1
+#define COLOR_WINDOW 5
+#define COLOR_WINDOWTEXT 8
+#define COLOR_BTNFACE 15
+#define COLOR_BTNTEXT 18
+#define IMAGE_ICON 1
+#define LR_SHARED 0x8000
+#define SM_CXSMICON 49
+#define SM_CYSMICON 50
+#define DEFAULT_GUI_FONT 17
+#define IDC_ARROW ((LPCWSTR)32512)
+#define IDI_APPLICATION ((LPCWSTR)32512)
+#define CW_USEDEFAULT ((int)0x80000000)
+#define MB_OK 0
+#define MB_YESNO 4
+#define MB_ICONWARNING 0x30
+#define MB_ICONERROR 0x10
+#define MB_ICONINFORMATION 0x40
+#define MB_DEFBUTTON2 0x100
+#define IDYES 6
+#define VK_F8 0x77
+#define MOD_NOREPEAT 0x4000
+#define SMTO_BLOCK 1
+#define SMTO_ABORTIFHUNG 2
+#define GA_ROOT 2
+#define GWL_STYLE (-16)
+#define PROCESS_QUERY_LIMITED_INFORMATION 0x1000
+#define GENERIC_READ 0x80000000UL
+#define GENERIC_WRITE 0x40000000UL
+#define FILE_SHARE_READ 1
+#define OPEN_EXISTING 3
+#define CREATE_ALWAYS 2
+#define FILE_ATTRIBUTE_NORMAL 0x80
+#define MOVEFILE_REPLACE_EXISTING 1
+#define MOVEFILE_WRITE_THROUGH 8
+#define ERROR_FILE_NOT_FOUND 2
+#define ERROR_ALREADY_EXISTS 183
+#define CSTR_EQUAL 2
+#define NIM_ADD 0
+#define NIM_DELETE 2
+#define NIF_MESSAGE 1
+#define NIF_ICON 2
+#define NIF_TIP 4
+#define MF_STRING 0
+#define MF_SEPARATOR 0x800
+#define TPM_RIGHTBUTTON 2
+#define TPM_RETURNCMD 0x100
+#endif
