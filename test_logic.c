@@ -34,10 +34,10 @@ HWND GetParent(HWND h){return ((Fake*)h)->parent;}
 HWND GetAncestor(HWND h,UINT f){(void)f;while(((Fake*)h)->parent)h=((Fake*)h)->parent;return h;}
 BOOL PostMessageW(HWND h,UINT m,WPARAM w,LPARAM l){if(!allowPost){blocked++;return FALSE;}posted++;lastTarget=h;lastMsg=m;lastW=w;lastL=l;return TRUE;}
 BOOL SetWindowTextW(HWND h,LPCWSTR s){(void)h;(void)s;return TRUE;}
-/* File API mocks: exercise the exact v1, v2 and v3 binary configuration formats. */
-static unsigned char disk[sizeof(Header)+2*sizeof(DWORD)+2*sizeof(Rule)], temporary[sizeof(disk)];
+/* File API mocks: exercise the exact v1 and v2 binary configuration formats. */
+static unsigned char disk[sizeof(Header)+sizeof(DWORD)+2*sizeof(Rule)], temporary[sizeof(disk)];
 static DWORD diskSize, tempSize, readOffset, mockError;
-static int diskExists=0, readHandle, writeHandle, failSave;
+static int diskExists=0, readHandle, writeHandle;
 static const WCHAR *modulePath=L"C:\\Test Folder\\DialogAway.exe";
 DWORD GetModuleFileNameW(HINSTANCE h,LPWSTR s,DWORD n){(void)h;if(length(modulePath)>=n)return n;copy(s,n,modulePath);return length(s);}
 DWORD GetLastError(void){return mockError;}
@@ -46,22 +46,17 @@ DWORD GetFileSize(HANDLE h,DWORD *high){(void)h;(void)high;return diskSize;}
 BOOL ReadFile(HANDLE h,LPVOID buf,DWORD size,DWORD *n,LPVOID overlapped){(void)overlapped;assert(h==&readHandle);if(size>diskSize-readOffset)size=diskSize-readOffset;memcpy(buf,disk+readOffset,size);readOffset+=size;*n=size;return TRUE;}
 BOOL WriteFile(HANDLE h,LPCVOID buf,DWORD size,DWORD *n,LPVOID overlapped){(void)overlapped;assert(h==&writeHandle);if(size>sizeof(temporary)-tempSize)return FALSE;memcpy(temporary+tempSize,buf,size);tempSize+=size;*n=size;return TRUE;}
 BOOL FlushFileBuffers(HANDLE h){assert(h==&writeHandle);return TRUE;}
-BOOL MoveFileExW(LPCWSTR a,LPCWSTR b,DWORD flags){(void)a;(void)b;(void)flags;if(failSave)return FALSE;memcpy(disk,temporary,tempSize);diskSize=tempSize;diskExists=1;return TRUE;}
+BOOL MoveFileExW(LPCWSTR a,LPCWSTR b,DWORD flags){(void)a;(void)b;(void)flags;memcpy(disk,temporary,tempSize);diskSize=tempSize;diskExists=1;return TRUE;}
 BOOL DeleteFileW(LPCWSTR p){(void)p;return TRUE;}
 static void testStorage(void){
-    Header h={MAGIC,1,1,1};Rule original=rules[0];DWORD bad=MAX_DELAY+1,d=750,invalidFlag=2;
+    Header h={MAGIC,1,1,1};Rule original=rules[0];DWORD bad=MAX_DELAY+1;
     assert(sizeof(Header)==16&&sizeof(Rule)==11788&&sizeof(DWORD)==4);
-    closeToTray=TRUE;diskExists=0;assert(loadRules()&&!closeToTray);
     memcpy(disk,&h,sizeof(h));memcpy(disk+sizeof(h),&original,sizeof(original));diskSize=sizeof(h)+sizeof(original);diskExists=1;
-    ruleCount=0;delayMs=9999;paused=FALSE;closeToTray=TRUE;assert(loadRules());assert(ruleCount==1&&delayMs==DEFAULT_DELAY&&paused&&!closeToTray&&sameRule(&original,&rules[0]));
-    h.version=2;memcpy(disk,&h,sizeof(h));memcpy(disk+sizeof(h),&d,sizeof(d));memcpy(disk+sizeof(h)+sizeof(d),&original,sizeof(original));diskSize=sizeof(h)+sizeof(d)+sizeof(original);
-    closeToTray=TRUE;assert(loadRules()&&delayMs==750&&paused&&!closeToTray&&sameRule(&original,&rules[0]));
-    delayMs=1500;paused=FALSE;closeToTray=TRUE;assert(saveRules());memcpy(&h,disk,sizeof(h));assert(h.version==VERSION&&diskSize==sizeof(h)+2*sizeof(DWORD)+sizeof(Rule));
-    ruleCount=0;delayMs=0;paused=TRUE;closeToTray=FALSE;assert(loadRules());assert(ruleCount==1&&delayMs==1500&&!paused&&closeToTray&&sameRule(&original,&rules[0]));
-    closeToTray=FALSE;assert(saveRules());closeToTray=TRUE;assert(loadRules()&&!closeToTray);
-    memcpy(disk+sizeof(h)+sizeof(DWORD),&invalidFlag,sizeof(invalidFlag));assert(!loadRules()&&!closeToTray);
-    assert(saveRules());memcpy(disk+sizeof(h),&bad,sizeof(bad));assert(!loadRules());
-    puts("PASS: v1/v2 migration, v3 delay/rules/close-to-tray roundtrip, rejection of invalid delay and tray flag.");
+    ruleCount=0;delayMs=9999;paused=FALSE;assert(loadRules());assert(ruleCount==1&&delayMs==DEFAULT_DELAY&&paused&&sameRule(&original,&rules[0]));
+    delayMs=1500;paused=FALSE;assert(saveRules());memcpy(&h,disk,sizeof(h));assert(h.version==VERSION&&diskSize==sizeof(h)+sizeof(DWORD)+sizeof(Rule));
+    ruleCount=0;delayMs=0;paused=TRUE;assert(loadRules());assert(ruleCount==1&&delayMs==1500&&!paused&&sameRule(&original,&rules[0]));
+    memcpy(disk+sizeof(h),&bad,sizeof(bad));assert(!loadRules());
+    puts("PASS: v1 rule migration, v2 saved delay and rule roundtrip, rejection of out-of-range stored delay.");
 }
 /* Registry mocks exercise the exact user startup value without touching a real registry. */
 static int keyHandle, keyExists, valueExists, denied, denyWrites;
@@ -91,33 +86,66 @@ static void testAutostart(void){
     modulePath=L"C:\\Test Folder\\DialogAway.exe";
     puts("PASS: opt-in startup, quoted path, registry persistence/readback, other-installation ownership, access failures, malformed values, length limit.");
 }
-/* Window API mocks for the checkbox and close behavior, including tray failure. */
-static int mockCheck,checkEnabled,shown,hidden,destroyed,notifyOK=1,errors,checkHandle;
-LRESULT SendMessageW(HWND h,UINT m,WPARAM w,LPARAM l){(void)l;if(h==closeToTrayCheck){if(m==BM_GETCHECK)return mockCheck;if(m==BM_SETCHECK)mockCheck=(int)w;}return 0;}
-BOOL EnableWindow(HWND h,BOOL enabled){if(h==closeToTrayCheck)checkEnabled=enabled;return TRUE;}
-int MessageBoxW(HWND h,LPCWSTR text,LPCWSTR caption,UINT flags){(void)h;(void)text;(void)caption;(void)flags;errors++;return 0;}
-BOOL ShowWindow(HWND h,int cmd){assert(h==mainWindow);if(cmd==SW_HIDE)hidden++;else shown++;return TRUE;}
-BOOL DestroyWindow(HWND h){assert(h==mainWindow);destroyed++;return TRUE;}
-BOOL SetForegroundWindow(HWND h){assert(h==mainWindow);return TRUE;}
-BOOL Shell_NotifyIconW(DWORD msg,void *data){(void)data;assert(msg==NIM_ADD);return notifyOK;}
-BOOL UnregisterHotKey(HWND h,int id){(void)h;(void)id;return TRUE;}
-HDC GetDC(HWND h){(void)h;return NULL;}
-int ReleaseDC(HWND h,HDC dc){(void)h;(void)dc;return 0;}
-HGDIOBJ SelectObject(HDC dc,HGDIOBJ obj){(void)dc;(void)obj;return NULL;}
-BOOL GetTextExtentPoint32W(HDC dc,LPCWSTR t,int n,SIZE *size){(void)dc;(void)t;(void)n;(void)size;return FALSE;}
-static void testCloseToTray(void){
-    mainWindow=&dialog;closeToTrayCheck=&checkHandle;storageOK=TRUE;closeToTray=FALSE;delayMs=250;paused=FALSE;
-    refreshCloseToTray();assert(mockCheck==BST_UNCHECKED&&checkEnabled);
-    mockCheck=BST_CHECKED;applyCloseToTray();assert(closeToTray&&mockCheck==BST_CHECKED);closeToTray=FALSE;assert(loadRules()&&closeToTray);
-    failSave=1;mockCheck=BST_UNCHECKED;applyCloseToTray();assert(closeToTray&&mockCheck==BST_CHECKED&&errors==1);failSave=0;
-    trayAdded=TRUE;closeMainWindow(mainWindow);assert(hidden==1&&destroyed==0&&shown==0);
-    trayAdded=FALSE;closeMainWindow(mainWindow);assert(trayAdded&&hidden==2&&destroyed==0);
-    trayAdded=FALSE;notifyOK=0;closeMainWindow(mainWindow);assert(!trayAdded&&hidden==2&&destroyed==0&&shown==2);notifyOK=1;
-    mockCheck=BST_UNCHECKED;applyCloseToTray();assert(!closeToTray&&mockCheck==BST_UNCHECKED);closeToTray=TRUE;assert(loadRules()&&!closeToTray);
-    closeMainWindow(mainWindow);assert(destroyed==1&&hidden==2);
-    storageOK=FALSE;mockCheck=BST_CHECKED;applyCloseToTray();assert(!closeToTray&&mockCheck==BST_UNCHECKED&&!checkEnabled);storageOK=TRUE;
-    puts("PASS: close-to-tray checkbox persistence, failed-save rollback, hide/close behavior and tray-icon failure fallback.");
+/* UI Automation mocks: exercise the Qt path through the same COM calls as the build. */
+typedef struct { const UiaSlot *vt; int refs,type,pid; BOOL enabled,offscreen; const WCHAR *name; } FakeUia;
+static UiaSlot automationVt[22],elementVt[39],arrayVt[5],patternVt[4],conditionVt[3];
+static FakeUia automation={automationVt,0,0,0,0,0,NULL}, uiRoot={elementVt,0,0,123,1,0,L"Notice"},
+    uiLabel={elementVt,0,UIA_TEXT,123,1,0,L"A harmless reminder."},
+    uiButton={elementVt,0,UIA_BUTTON,123,1,0,L"OK"},
+    uiDuplicate={elementVt,0,UIA_BUTTON,123,1,1,L"OK"},
+    uiArray={arrayVt,0,0,0,0,0,NULL}, uiPattern={patternVt,0,0,0,0,0,NULL}, uiCondition={conditionVt,0,0,0,0,0,NULL};
+static FakeUia *uiChildren[]={&uiLabel,&uiButton,&uiDuplicate}, *uiHit=&uiButton;
+static int invoked,uiAvailable=1,uiCanInvoke=1,uiInvokeOK=1,comCount;
+static LONG uiRef(FakeUia *o,UiaObject **out){o->refs++;*out=(UiaObject*)o;return 0;}
+static unsigned long uiReleaseMock(UiaObject *o){FakeUia *f=(FakeUia*)o;assert(f->refs>0);return --f->refs;}
+LONG CoInitializeEx(LPVOID p,DWORD flags){assert(!p&&flags==0);comCount++;return 0;}
+void CoUninitialize(void){assert(comCount>0);comCount--;}
+LONG CoCreateInstance(const GUID *cls,LPVOID outer,DWORD ctx,const GUID *iid,void **out){assert(!outer&&ctx==1&&!memcmp(cls,&uiaClass,sizeof(GUID))&&!memcmp(iid,&uiaInterface,sizeof(GUID)));if(!uiAvailable){*out=NULL;return -1;}return uiRef(&automation,(UiaObject**)out);}
+UINT SysStringLen(WCHAR *s){return s?length(s):0;}
+void SysFreeString(WCHAR *s){(void)s;}
+static LONG uiFromHandle(UiaObject *o,HWND h,UiaObject **out){assert(o==(UiaObject*)&automation&&h==&dialog);return uiRef(&uiRoot,out);}
+static LONG uiFromPoint(UiaObject *o,POINT p,UiaObject **out){assert(o==(UiaObject*)&automation);(void)p;return uiRef(uiHit,out);}
+static LONG uiCompare(UiaObject *o,UiaObject *a,UiaObject *b,BOOL *same){assert(o==(UiaObject*)&automation);*same=a==b;return 0;}
+static LONG uiTrue(UiaObject *o,UiaObject **out){assert(o==(UiaObject*)&automation);return uiRef(&uiCondition,out);}
+static LONG uiFind(UiaObject *o,int scope,UiaObject *cond,UiaObject **out){assert(o==(UiaObject*)&uiRoot&&scope==UIA_DESCENDANTS&&cond==(UiaObject*)&uiCondition);return uiRef(&uiArray,out);}
+static LONG uiLength(UiaObject *o,int *n){assert(o==(UiaObject*)&uiArray);*n=COUNT(uiChildren);return 0;}
+static LONG uiGet(UiaObject *o,int i,UiaObject **out){assert(o==(UiaObject*)&uiArray&&i>=0&&i<(int)COUNT(uiChildren));return uiRef(uiChildren[i],out);}
+static LONG uiProcess(UiaObject *o,int *p){*p=((FakeUia*)o)->pid;return 0;}
+static LONG uiType(UiaObject *o,int *p){*p=((FakeUia*)o)->type;return 0;}
+static LONG uiNameMock(UiaObject *o,WCHAR **p){*p=(WCHAR*)((FakeUia*)o)->name;return 0;}
+static LONG uiEnabled(UiaObject *o,BOOL *p){*p=((FakeUia*)o)->enabled;return 0;}
+static LONG uiOffscreen(UiaObject *o,BOOL *p){*p=((FakeUia*)o)->offscreen;return 0;}
+static LONG uiGetPattern(UiaObject *o,int id,const GUID *iid,void **out){assert(o==(UiaObject*)&uiButton&&id==UIA_INVOKE&&!memcmp(iid,&uiaInvokeInterface,sizeof(GUID)));if(!uiCanInvoke){*out=NULL;return -1;}return uiRef(&uiPattern,(UiaObject**)out);}
+static LONG uiInvokeMock(UiaObject *o){assert(o==(UiaObject*)&uiPattern);invoked++;return uiInvokeOK?0:-1;}
+#define SLOT(v,i,f) (v)[i]=(UiaSlot)(f)
+static void testQt(void){
+    Rule *r=&rules[0];UiaObject *pattern=NULL;POINT point={0,0};WCHAR name[512],message[MAX_MESSAGE];int nativePosted=posted;DWORD initialClicks=clicks,initialFailures=failures;
+    SLOT(automationVt,2,uiReleaseMock);SLOT(automationVt,3,uiCompare);SLOT(automationVt,6,uiFromHandle);SLOT(automationVt,7,uiFromPoint);SLOT(automationVt,21,uiTrue);
+    SLOT(elementVt,2,uiReleaseMock);SLOT(elementVt,6,uiFind);SLOT(elementVt,14,uiGetPattern);SLOT(elementVt,20,uiProcess);SLOT(elementVt,21,uiType);SLOT(elementVt,23,uiNameMock);SLOT(elementVt,28,uiEnabled);SLOT(elementVt,38,uiOffscreen);
+    SLOT(arrayVt,2,uiReleaseMock);SLOT(arrayVt,3,uiLength);SLOT(arrayVt,4,uiGet);SLOT(patternVt,2,uiReleaseMock);SLOT(patternVt,3,uiInvokeMock);SLOT(conditionVt,2,uiReleaseMock);
+    assert(obsQtWindow(L"C:\\OBS\\obs64.exe",L"Qt5152QWindowIcon")&&obsQtWindow(L"obs32.exe",L"Qt5QWindowIcon"));
+    assert(!obsQtWindow(L"other.exe",L"Qt5QWindowIcon")&&!obsQtWindow(L"obs64.exe",L"#32770"));
+    uiAvailable=0;assert(!uiaFindButton(&dialog,123,&point,name,NULL,message,&pattern));uiAvailable=1;
+    assert(uiaFindButton(&dialog,123,&point,name,NULL,message,&pattern)&&eq(name,L"OK")&&eq(message,uiLabel.name));uiaRelease(pattern);
+    uiHit=&uiLabel;assert(!uiaFindButton(&dialog,123,&point,name,NULL,message,&pattern));uiHit=&uiButton;
+    uiDuplicate.offscreen=0;assert(!uiaFindButton(&dialog,123,&point,name,NULL,message,&pattern));uiDuplicate.offscreen=1;
+    uiButton.pid=321;assert(!uiaFindButton(&dialog,123,&point,name,NULL,message,&pattern));uiButton.pid=123;
+    uiCanInvoke=0;assert(!uiaFindButton(&dialog,123,&point,name,NULL,message,&pattern));uiCanInvoke=1;
+    dialog.visible=0;scan();dialog.visible=1;dialog.path=L"C:\\OBS\\obs64.exe";dialog.cls=L"Qt5152QWindowIcon";
+    copy(r->exe,COUNT(r->exe),dialog.path);copy(r->windowClass,COUNT(r->windowClass),dialog.cls);copy(r->buttonClass,COUNT(r->buttonClass),UIA_RULE_CLASS);copy(r->buttonText,COUNT(r->buttonText),L"OK");copy(r->message,COUNT(r->message),uiLabel.name);r->controlId=0;
+    ruleCount=1;paused=FALSE;delayMs=250;now=1000;oldCount=0;
+    uiLabel.name=L"Different";scan();assert(!invoked);uiLabel.name=L"A harmless reminder.";
+    uiButton.enabled=0;scan();assert(!invoked);uiButton.enabled=1;
+    uiDuplicate.offscreen=0;scan();assert(!invoked);uiDuplicate.offscreen=1;
+    scan();now=1249;scan();assert(!invoked);
+    now=1250;scan();assert(invoked==1&&clicks==initialClicks+1&&posted==nativePosted);scan();assert(invoked==1);
+    dialog.visible=0;scan();dialog.visible=1;now=1300;scan();now=1400;uiLabel.name=L"Different";scan();uiLabel.name=L"A harmless reminder.";now=1500;scan();now=1749;scan();assert(invoked==1);now=1750;scan();assert(invoked==2);
+    dialog.visible=0;scan();dialog.visible=1;delayMs=0;uiInvokeOK=0;scan();scan();assert(invoked==3&&failures==initialFailures+1&&posted==nativePosted);
+    assert(!uiRoot.refs&&!uiArray.refs&&!uiLabel.refs&&!uiButton.refs&&!uiDuplicate.refs&&!uiCondition.refs&&!uiPattern.refs);
+    uiaClose();assert(!automation.refs&&!comCount);
+    puts("PASS: OBS/Qt scope, accessibility capture, exact name and message, unique enabled button, delay, one invocation, blocked invocation and COM cleanup.");
 }
+#undef SLOT
 int main(void){
     Rule *r=&rules[0];ruleCount=1;delayMs=0;
     copy(r->exe,COUNT(r->exe),dialog.path);copy(r->windowClass,COUNT(r->windowClass),dialog.cls);copy(r->title,COUNT(r->title),dialog.text);copy(r->buttonClass,COUNT(r->buttonClass),button.cls);copy(r->buttonText,COUNT(r->buttonText),button.text);r->controlId=1;assert(messageFor(&dialog,r->message));assert(validRule(r));assert(uniqueButton(&dialog,r)==&button);
@@ -152,6 +180,6 @@ int main(void){
     {DWORD d;assert(parseDelay(L"0",&d)&&d==0);assert(parseDelay(L"600000",&d)&&d==600000);assert(!parseDelay(L"600001",&d));assert(!parseDelay(L"",&d));assert(!parseDelay(L"-1",&d));assert(!parseDelay(L"10x",&d));}
     testStorage();
     testAutostart();
-    testCloseToTray();
+    testQt();
     puts("PASS: exact matching, ambiguous/disabled targets, pause/picker, one attempt per visible dialog, retry after hide, blocked/standard/custom dispatch, duplicate rules, delay boundary, continuity, pause/reset, tick rollover and input validation.");return 0;
 }

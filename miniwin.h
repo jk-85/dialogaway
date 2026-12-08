@@ -25,6 +25,7 @@ typedef int BOOL; typedef unsigned int UINT; typedef unsigned long ULONG_PTR; ty
 #define MAKEWPARAM(l,h) ((WPARAM)((WORD)(l)|((DWORD)(WORD)(h)<<16)))
 #define MAX_PATH 260
 #define INVALID_HANDLE_VALUE ((HANDLE)-1)
+typedef struct { DWORD Data1; WORD Data2,Data3; unsigned char Data4[8]; } GUID;
 typedef struct { LONG x,y; } POINT;
 typedef struct { LONG left,top,right,bottom; } RECT;
 typedef struct { LONG cx,cy; } SIZE;
@@ -82,6 +83,7 @@ API BOOL WINAPI EnumChildWindows(HWND,WNDENUMPROC,LPARAM);
 API DWORD WINAPI GetWindowThreadProcessId(HWND,DWORD*);
 API HWND WINAPI WindowFromPoint(POINT);
 API BOOL WINAPI GetCursorPos(POINT*);
+API BOOL WINAPI GetPhysicalCursorPos(POINT*);
 API BOOL WINAPI RegisterHotKey(HWND,int,UINT,UINT);
 API BOOL WINAPI UnregisterHotKey(HWND,int);
 API UINT WINAPI RegisterWindowMessageW(LPCWSTR);
@@ -119,6 +121,11 @@ API LONG WINAPI RegQueryValueExW(HKEY,LPCWSTR,DWORD*,DWORD*,unsigned char*,DWORD
 API LONG WINAPI RegSetValueExW(HKEY,LPCWSTR,DWORD,DWORD,const unsigned char*,DWORD);
 API LONG WINAPI RegDeleteValueW(HKEY,LPCWSTR);
 API LONG WINAPI RegCloseKey(HKEY);
+API LONG WINAPI CoInitializeEx(LPVOID,DWORD);
+API void WINAPI CoUninitialize(void);
+API LONG WINAPI CoCreateInstance(const GUID*,LPVOID,DWORD,const GUID*,void**);
+API UINT WINAPI SysStringLen(WCHAR*);
+API void WINAPI SysFreeString(WCHAR*);
 #define HKEY_CURRENT_USER ((HKEY)(ULONG_PTR)0x80000001UL)
 #define REG_SZ 1
 #define REG_OPTION_NON_VOLATILE 0

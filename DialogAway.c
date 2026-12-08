@@ -6,6 +6,12 @@
 #define _WIN32_WINNT 0x0601
 #include <windows.h>
 #include <shellapi.h>
+#include <objbase.h>
+#include <oleauto.h>
+#ifdef _MSC_VER
+#pragma comment(lib,"ole32.lib")
+#pragma comment(lib,"oleaut32.lib")
+#endif
 #endif
 #include <stddef.h>
 
@@ -14,7 +20,7 @@
 #define MAX_SEEN 256
 #define MAX_MESSAGE 4096
 #define MAGIC 0x59415744UL
-#define VERSION 3
+#define VERSION 2
 #define DEFAULT_DELAY 250
 #define MAX_DELAY 600000
 #define ICON_ID 101
@@ -28,14 +34,13 @@
 #define ID_DELAY 107
 #define ID_APPLY 108
 #define ID_AUTOSTART 109
-#define ID_CLOSE_TO_TRAY 110
 #define WM_TRAY (WM_APP+1)
 #define TIMER_SCAN 1
 #define PICK_HOTKEY 1
 #define CLICK_INTERVAL 50
 #define CLIENT_W 328
-#define COMPACT_H 208
-#define EXPANDED_H 370
+#define COMPACT_H 188
+#define EXPANDED_H 350
 #define MAIN_STYLE (WS_OVERLAPPED|WS_CAPTION|WS_SYSMENU|WS_MINIMIZEBOX)
 
 /* SDK-free entry point uses these instead of a C runtime. */
@@ -66,8 +71,7 @@ static HWND mainWindow, listBox, details, statusLabel, pickButton, removeButton,
 static BOOL expanded=FALSE;
 static HINSTANCE instance;
 static HICON appIcon, smallIcon;
-static HWND delayEdit, applyButton, autostartCheck, closeToTrayCheck;
-static BOOL closeToTray=FALSE;
+static HWND delayEdit, applyButton, autostartCheck;
 static HFONT guiFont;
 static DWORD delayMs=DEFAULT_DELAY;
 static HANDLE mutexHandle;
@@ -89,6 +93,7 @@ static void append(WCHAR *d,unsigned cap,const WCHAR *s) { unsigned i=length(d);
 static void copy(WCHAR *d,unsigned cap,const WCHAR *s) { d[0]=0; append(d,cap,s); }
 static void appendNum(WCHAR *d,unsigned cap,DWORD n) { WCHAR t[16]; unsigned i=15; t[i]=0; do {t[--i]=(WCHAR)(L'0'+n%10); n/=10;} while(n); append(d,cap,t+i); }
 static const WCHAR *baseName(const WCHAR *p) { const WCHAR *b=p; while(*p) { if(*p==L'\\'||*p==L'/') b=p+1; ++p; } return b; }
+#include "qt_uia.h"
 static void errorBox(const WCHAR *s) { MessageBoxW(mainWindow,s,L"DialogAway",MB_OK|MB_ICONERROR); }
 static void setStatus(const WCHAR *s) { if(statusLabel&&!eq(displayedStatus,s)) {SetWindowTextW(statusLabel,s);copy(displayedStatus,COUNT(displayedStatus),s);} }
 /* Opt-in per-user logon startup. The registry is the source of truth;
@@ -210,42 +215,25 @@ static BOOL setupPaths(void) {
 static BOOL readExact(HANDLE f,void *buf,DWORD size) {DWORD n=0;return ReadFile(f,buf,size,&n,NULL)&&n==size;}
 static BOOL writeExact(HANDLE f,const void *buf,DWORD size) {DWORD n=0;return WriteFile(f,buf,size,&n,NULL)&&n==size;}
 static BOOL loadRules(void) {
-    HANDLE f; Header h; DWORD size, traySetting=0; int i;
-    closeToTray=FALSE;
+    HANDLE f; Header h; DWORD size; int i;
     if(!setupPaths()) return FALSE;
     f=CreateFileW(rulesPath,GENERIC_READ,FILE_SHARE_READ,NULL,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,NULL);
     if(f==INVALID_HANDLE_VALUE) return GetLastError()==ERROR_FILE_NOT_FOUND;
     size=GetFileSize(f,NULL);
     delayMs=DEFAULT_DELAY;
-    /* v1: rules only; v2: adds delay; v3: adds the close-to-tray flag. */
-    if(!readExact(f,&h,sizeof(h))||h.magic!=MAGIC||h.version<1||h.version>VERSION||h.count>MAX_RULES||h.paused>1||size!=sizeof(h)+(h.version-1)*sizeof(DWORD)+h.count*sizeof(Rule)||(h.version>=2&&(!readExact(f,&delayMs,sizeof(delayMs))||delayMs>MAX_DELAY))||(h.version>=3&&(!readExact(f,&traySetting,sizeof(traySetting))||traySetting>1))||!readExact(f,rules,h.count*sizeof(Rule))) { CloseHandle(f);return FALSE; }
+    if(!readExact(f,&h,sizeof(h))||h.magic!=MAGIC||(h.version!=1&&h.version!=VERSION)||h.count>MAX_RULES||h.paused>1||size!=sizeof(h)+(h.version==VERSION?sizeof(DWORD):0)+h.count*sizeof(Rule)||(h.version==VERSION&&(!readExact(f,&delayMs,sizeof(delayMs))||delayMs>MAX_DELAY))||!readExact(f,rules,h.count*sizeof(Rule))) { CloseHandle(f);return FALSE; }
     CloseHandle(f);
     for(i=0;i<(int)h.count;i++) {int j;if(!validRule(&rules[i]))return FALSE;for(j=0;j<i;j++)if(sameDialog(&rules[i],&rules[j]))return FALSE;}
-    ruleCount=(int)h.count;paused=h.paused!=0;closeToTray=traySetting!=0;return TRUE;
+    ruleCount=(int)h.count;paused=h.paused!=0;return TRUE;
 }
 static BOOL saveRules(void) {
-    HANDLE f;Header h;BOOL ok;DWORD traySetting=closeToTray?1:0;
+    HANDLE f;Header h;BOOL ok;
     if(!storageOK) return FALSE;
     h.magic=MAGIC;h.version=VERSION;h.count=(DWORD)ruleCount;h.paused=paused?1:0;
     f=CreateFileW(tempPath,GENERIC_WRITE,0,NULL,CREATE_ALWAYS,FILE_ATTRIBUTE_NORMAL,NULL); if(f==INVALID_HANDLE_VALUE) return FALSE;
-    ok=writeExact(f,&h,sizeof(h))&&writeExact(f,&delayMs,sizeof(delayMs))&&writeExact(f,&traySetting,sizeof(traySetting))&&writeExact(f,rules,ruleCount*sizeof(Rule))&&FlushFileBuffers(f);CloseHandle(f);
+    ok=writeExact(f,&h,sizeof(h))&&writeExact(f,&delayMs,sizeof(delayMs))&&writeExact(f,rules,ruleCount*sizeof(Rule))&&FlushFileBuffers(f);CloseHandle(f);
     if(ok) ok=MoveFileExW(tempPath,rulesPath,MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH);
     if(!ok) DeleteFileW(tempPath);return ok;
-}
-static void refreshCloseToTray(void) {
-    if(!closeToTrayCheck)return;
-    SendMessageW(closeToTrayCheck,BM_SETCHECK,closeToTray?BST_CHECKED:BST_UNCHECKED,0);
-    EnableWindow(closeToTrayCheck,storageOK);
-}
-static void applyCloseToTray(void) {
-    BOOL previous=closeToTray,wasEditing=editing;
-    if(!storageOK){refreshCloseToTray();return;}
-    closeToTray=SendMessageW(closeToTrayCheck,BM_GETCHECK,0,0)==BST_CHECKED;
-    if(closeToTray!=previous&&!saveRules()) {
-        closeToTray=previous;refreshCloseToTray();editing=TRUE;
-        errorBox(L"Could not save the close-to-tray setting.");editing=wasEditing;
-    }
-    refreshCloseToTray();
 }
 static void describe(const Rule *r,WCHAR *s,unsigned cap,BOOL full) {
     unsigned i; WCHAR c[2];s[0]=0;
@@ -306,16 +294,25 @@ static void startPick(void) {
 }
 static void restore(void);
 static void capture(void) {
-    POINT p; HWND button,root;int i;BOOL ok;
+    POINT p; HWND hover,button,root;int i;BOOL ok;DWORD pid;UiaObject *pattern=NULL;
     if(!picking) return;
     UnregisterHotKey(mainWindow,PICK_HOTKEY);
     memset(&candidate,0,sizeof(candidate));
     if(!GetCursorPos(&p)) {finishPick();return;}
-    button=WindowFromPoint(p);
+    hover=button=WindowFromPoint(p);
     while(button) {if(readClass(button,candidate.buttonClass,COUNT(candidate.buttonClass))&&isButton(button,candidate.buttonClass)) break;button=GetParent(button);}
     root=button?GetAncestor(button,GA_ROOT):NULL;
     ok=button&&root&&root!=button&&root!=mainWindow&&IsWindowVisible(root)&&IsWindowVisible(button)&&processPath(root,candidate.exe,NULL)&&readTitle(root,candidate.title,COUNT(candidate.title))&&readClass(root,candidate.windowClass,COUNT(candidate.windowClass))&&readControl(button,candidate.buttonText,COUNT(candidate.buttonText))&&messageFor(root,candidate.message);
     if(ok) {candidate.controlId=GetDlgCtrlID(button);ok=uniqueButton(root,&candidate)==button;}
+    if(!button&&hover) {
+        root=GetAncestor(hover,GA_ROOT);
+        ok=root&&root!=mainWindow&&IsWindowVisible(root)&&processPath(root,candidate.exe,&pid)&&
+           readTitle(root,candidate.title,COUNT(candidate.title))&&readClass(root,candidate.windowClass,COUNT(candidate.windowClass))&&
+           obsQtWindow(candidate.exe,candidate.windowClass)&&GetPhysicalCursorPos(&p)&&
+           uiaFindButton(root,pid,&p,candidate.buttonText,NULL,candidate.message,&pattern);
+        if(ok){copy(candidate.buttonClass,COUNT(candidate.buttonClass),UIA_RULE_CLASS);candidate.controlId=0;}
+        uiaRelease(pattern);
+    }
     restore();
     if(!ok) {errorBox(L"Cannot identify a unique supported button. Hover over a standard button in a titled dialog from another program, then try again. Custom controls, unreadable text or elevated windows may not be supported.");finishPick();return;}
     for(i=0;i<ruleCount;i++) if(sameDialog(&rules[i],&candidate)) {BOOL identical=sameRule(&rules[i],&candidate);finishPick();refreshList(i);MessageBoxW(mainWindow,identical?L"This rule already exists.":L"A rule for this exact dialog already exists. Remove the old rule before choosing a different button.",L"DialogAway",MB_OK|MB_ICONINFORMATION);return;}
@@ -345,31 +342,41 @@ static void togglePause(void) {
 }
 static BOOL seenBefore(HWND root,DWORD pid) {int i;for(i=0;i<newCount;i++) if(newSeen[i].dialog==root&&newSeen[i].pid==pid) return TRUE;return FALSE;}
 static BOOL CALLBACK scanWindow(HWND root,LPARAM unused) {
-    WCHAR title[512],cls[256];DWORD pid=0,pidCheck=0;int i,id;BOOL haveProcess=FALSE,haveMessage=FALSE,sent; HWND button;const Rule *r;
+    WCHAR title[512],cls[256];DWORD pid=0,pidCheck=0;int i,id;BOOL haveProcess=FALSE,haveMessage=FALSE,sent; HWND button;const Rule *r;UiaObject *pattern;
     (void)unused;
     if(root==mainWindow||!IsWindowVisible(root)||IsIconic(root)||!IsWindowEnabled(root)||!readTitle(root,title,COUNT(title))||!readClass(root,cls,COUNT(cls))) return TRUE;
     for(i=0;i<ruleCount;i++) {
         r=&rules[i];if(!eq(title,r->title)||!eq(cls,r->windowClass)) continue;
         if(!haveProcess) {if(!processPath(root,processBuffer,&pid)) return TRUE;haveProcess=TRUE;if(seenBefore(root,pid))return TRUE;}
         if(!eqi(processBuffer,r->exe)) continue;
-        if(!haveMessage) {if(!messageFor(root,messageBuffer)) return TRUE;haveMessage=TRUE;}
-        if(!eq(messageBuffer,r->message)) continue;
-        button=uniqueButton(root,r);if(!button||!IsWindowEnabled(button)) continue;
+        pattern=NULL;
+        if(uiaRule(r)) {
+            haveMessage=FALSE;
+            if(!obsQtWindow(r->exe,cls)||!uiaFindButton(root,pid,NULL,NULL,r->buttonText,messageBuffer,&pattern))continue;
+            if(!eq(messageBuffer,r->message)){uiaRelease(pattern);continue;}
+            /* Qt widgets have no individual HWND; the rule and root identify the pending click. */
+            button=root;
+        } else {
+            if(!haveMessage) {if(!messageFor(root,messageBuffer)) return TRUE;haveMessage=TRUE;}
+            if(!eq(messageBuffer,r->message)) continue;
+            button=uniqueButton(root,r);if(!button||!IsWindowEnabled(button)) continue;
+        }
         /* Check that the selected HWND is still a child of the same process/root. */
         GetWindowThreadProcessId(button,&pidCheck);
-        if(pidCheck!=pid||GetAncestor(button,GA_ROOT)!=root||!IsWindowVisible(button)||!IsWindow(root)) continue;
-        if(newCount>=MAX_SEEN) return FALSE;
+        if(pidCheck!=pid||GetAncestor(button,GA_ROOT)!=root||!IsWindowVisible(button)||!IsWindow(root)||!IsWindowEnabled(root)) {uiaRelease(pattern);continue;}
+        if(newCount>=MAX_SEEN) {uiaRelease(pattern);return FALSE;}
         {
             int j; Seen *pending=&newSeen[newCount++];
             pending->dialog=root;pending->button=button;pending->pid=pid;pending->rule=i;pending->since=scanTick;pending->done=FALSE;
             for(j=0;j<oldCount;j++) if(!oldSeen[j].done&&oldSeen[j].dialog==root&&oldSeen[j].pid==pid&&oldSeen[j].button==button&&oldSeen[j].rule==i){pending->since=oldSeen[j].since;break;}
-            if((DWORD)(scanTick-pending->since)<delayMs)return TRUE;
+            if((DWORD)(scanTick-pending->since)<delayMs){uiaRelease(pattern);return TRUE;}
             pending->done=TRUE;
         }
         {
             id=GetDlgCtrlID(button);
             /* Standard dialogs use BN_CLICKED/WM_COMMAND; no focus change is needed. */
-            if(eq(cls,L"#32770")&&eq(r->buttonClass,L"Button")&&GetParent(button)==root&&id>0&&id<=65535) sent=PostMessageW(root,WM_COMMAND,MAKEWPARAM(id,0),(LPARAM)button);
+            if(pattern){sent=uiaInvoke(pattern);uiaRelease(pattern);}
+            else if(eq(cls,L"#32770")&&eq(r->buttonClass,L"Button")&&GetParent(button)==root&&id>0&&id<=65535) sent=PostMessageW(root,WM_COMMAND,MAKEWPARAM(id,0),(LPARAM)button);
             else sent=PostMessageW(button,BM_CLICK,0,0);
             if(sent) {++clicks;copy(lastAction,COUNT(lastAction),L"Last click sent: ");}
             else {++failures;copy(lastAction,COUNT(lastAction),L"Click blocked: ");}
@@ -407,7 +414,6 @@ static BOOL addTray(void) {
 }
 static void restore(void) {refreshAutostart();ShowWindow(mainWindow,SW_RESTORE);ShowWindow(mainWindow,SW_SHOW);SetForegroundWindow(mainWindow);}
 static void hideToTray(void) {if(picking) finishPick();if(trayAdded||addTray()) ShowWindow(mainWindow,SW_HIDE);else restore();}
-static void closeMainWindow(HWND h) {if(closeToTray)hideToTray();else DestroyWindow(h);}
 static void trayMenu(void) {POINT p;HMENU m=CreatePopupMenu();UINT cmd;if(!m)return;AppendMenuW(m,MF_STRING,ID_SHOW,L"Open DialogAway");AppendMenuW(m,MF_STRING,ID_PAUSE,paused?L"Resume monitoring":L"Pause monitoring");AppendMenuW(m,MF_SEPARATOR,0,NULL);AppendMenuW(m,MF_STRING,ID_EXIT,L"Exit");GetCursorPos(&p);SetForegroundWindow(mainWindow);cmd=(UINT)TrackPopupMenu(m,TPM_RETURNCMD|TPM_RIGHTBUTTON,p.x,p.y,0,mainWindow,NULL);DestroyMenu(m);PostMessageW(mainWindow,WM_NULL,0,0);if(cmd) PostMessageW(mainWindow,WM_COMMAND,cmd,0);}
 static HWND child(const WCHAR *cls,const WCHAR *label,DWORD ex,DWORD style,int x,int y,int w,int h,int id) {
     HWND c=CreateWindowExW(ex,cls,label,WS_CHILD|WS_VISIBLE|style,x,y,w,h,mainWindow,(HMENU)(ULONG_PTR)id,instance,NULL);if(c)SendMessageW(c,WM_SETFONT,(WPARAM)(guiFont?guiFont:GetStockObject(DEFAULT_GUI_FONT)),TRUE);return c;
@@ -450,23 +456,22 @@ static LRESULT CALLBACK wndProc(HWND h,UINT msg,WPARAM w,LPARAM l) {
         child(L"STATIC",L"0 = immediate",0,SS_NOPREFIX,216,43,104,17,0);
         child(L"STATIC",L"Saved rules",0,SS_NOPREFIX,8,63,116,17,0);
         autostartCheck=child(L"BUTTON",L"Autostart with Windows",0,WS_TABSTOP|BS_AUTOCHECKBOX,130,62,190,18,ID_AUTOSTART);
-        closeToTrayCheck=child(L"BUTTON",L"Close program only to tray",0,WS_TABSTOP|BS_AUTOCHECKBOX,130,80,190,18,ID_CLOSE_TO_TRAY);
-        listBox=child(L"LISTBOX",L"",WS_EX_CLIENTEDGE,WS_TABSTOP|WS_VSCROLL|WS_HSCROLL|LBS_NOTIFY|LBS_NOINTEGRALHEIGHT,8,100,312,68,ID_LIST);
-        statusLabel=child(L"STATIC",L"",0,SS_NOPREFIX,8,172,312,32,0);
-        detailsLabel=child(L"STATIC",L"Selected rule details",0,SS_NOPREFIX,8,211,312,18,0);
-        details=child(L"EDIT",L"",WS_EX_CLIENTEDGE,ES_MULTILINE|ES_READONLY|ES_AUTOVSCROLL|WS_VSCROLL|WS_TABSTOP,8,231,312,100,0);
-        actionLabel=child(L"STATIC",L"",0,SS_NOPREFIX,8,335,312,32,0);
-        if(!pickButton||!removeButton||!pauseButton||!detailsButton||!listBox||!details||!detailsLabel||!actionLabel||!statusLabel||!delayEdit||!applyButton||!autostartCheck||!closeToTrayCheck)return -1;
+        listBox=child(L"LISTBOX",L"",WS_EX_CLIENTEDGE,WS_TABSTOP|WS_VSCROLL|WS_HSCROLL|LBS_NOTIFY|LBS_NOINTEGRALHEIGHT,8,80,312,68,ID_LIST);
+        statusLabel=child(L"STATIC",L"",0,SS_NOPREFIX,8,152,312,32,0);
+        detailsLabel=child(L"STATIC",L"Selected rule details",0,SS_NOPREFIX,8,191,312,18,0);
+        details=child(L"EDIT",L"",WS_EX_CLIENTEDGE,ES_MULTILINE|ES_READONLY|ES_AUTOVSCROLL|WS_VSCROLL|WS_TABSTOP,8,211,312,100,0);
+        actionLabel=child(L"STATIC",L"",0,SS_NOPREFIX,8,315,312,32,0);
+        if(!pickButton||!removeButton||!pauseButton||!detailsButton||!listBox||!details||!detailsLabel||!actionLabel||!statusLabel||!delayEdit||!applyButton||!autostartCheck)return -1;
         ShowWindow(detailsLabel,SW_HIDE);ShowWindow(details,SW_HIDE);ShowWindow(actionLabel,SW_HIDE);
-        setDelayEdit();refreshAutostart();refreshCloseToTray();refreshList(ruleCount?0:-1);return 0;
+        setDelayEdit();refreshAutostart();refreshList(ruleCount?0:-1);return 0;
     case WM_COMMAND:
-        switch(LOWORD(w)) {case ID_PICK:startPick();break;case ID_REMOVE:removeRule();break;case ID_PAUSE:togglePause();break;case ID_DETAILS:toggleDetails();break;case ID_LIST:if(HIWORD(w)==LBN_SELCHANGE)updateDetails();break;case ID_SHOW:restore();break;case ID_EXIT:DestroyWindow(h);break;case ID_APPLY:applyDelay();break;case ID_AUTOSTART:if(HIWORD(w)==BN_CLICKED)applyAutostart();break;case ID_CLOSE_TO_TRAY:if(HIWORD(w)==BN_CLICKED)applyCloseToTray();break;}
+        switch(LOWORD(w)) {case ID_PICK:startPick();break;case ID_REMOVE:removeRule();break;case ID_PAUSE:togglePause();break;case ID_DETAILS:toggleDetails();break;case ID_LIST:if(HIWORD(w)==LBN_SELCHANGE)updateDetails();break;case ID_SHOW:restore();break;case ID_EXIT:DestroyWindow(h);break;case ID_APPLY:applyDelay();break;case ID_AUTOSTART:if(HIWORD(w)==BN_CLICKED)applyAutostart();break;}
         return 0;
     case WM_HOTKEY:if(w==PICK_HOTKEY)capture();return 0;
     case WM_TIMER:if(w==TIMER_SCAN)scan();return 0;
     case WM_SIZE:if(w==SIZE_MINIMIZED)hideToTray();return 0;
     case WM_TRAY:if(l==WM_LBUTTONUP||l==WM_LBUTTONDBLCLK)restore();else if(l==WM_RBUTTONUP)trayMenu();return 0;
-    case WM_CLOSE:closeMainWindow(h);return 0;
+    case WM_CLOSE:DestroyWindow(h);return 0;
     case WM_DESTROY:KillTimer(h,TIMER_SCAN);UnregisterHotKey(h,PICK_HOTKEY);if(trayAdded)Shell_NotifyIconW(NIM_DELETE,&tray);if(guiFont)DeleteObject(guiFont);PostQuitMessage(0);return 0;
     default:return DefWindowProcW(h,msg,w,l);
     }
@@ -489,12 +494,12 @@ static int run(void) {
     memset(&wc,0,sizeof(wc));wc.cbSize=sizeof(wc);wc.lpfnWndProc=wndProc;wc.hInstance=instance;wc.hIcon=appIcon;wc.hIconSm=smallIcon;wc.hCursor=LoadCursorW(NULL,IDC_ARROW);wc.hbrBackground=(HBRUSH)(ULONG_PTR)(COLOR_BTNFACE+1);wc.lpszClassName=L"DialogAway.Main.1";
     if(!RegisterClassExW(&wc))return 2;
     if(!frameSize(COMPACT_H,&frame))return 3;
-    h=CreateWindowExW(0,wc.lpszClassName,L"DialogAway 1.3",MAIN_STYLE,CW_USEDEFAULT,CW_USEDEFAULT,frame.right-frame.left,frame.bottom-frame.top,NULL,NULL,instance,NULL);if(!h)return 3;
+    h=CreateWindowExW(0,wc.lpszClassName,L"DialogAway 1.4",MAIN_STYLE,CW_USEDEFAULT,CW_USEDEFAULT,frame.right-frame.left,frame.bottom-frame.top,NULL,NULL,instance,NULL);if(!h)return 3;
     if(!addTray()||!storageOK||argumentIs(L"--show")) {ShowWindow(h,SW_SHOW);UpdateWindow(h);}
     if(!storageOK)errorBox(L"DialogAway.rules cannot be read or is invalid. No clicks will be sent. Move the rules file to a safe location or use a writable folder, then restart.");
     if(!SetTimer(h,TIMER_SCAN,CLICK_INTERVAL,NULL)) {restore();paused=TRUE;refreshList(selected());errorBox(L"Could not start the monitoring timer. Restart DialogAway to try again.");}
     while((result=GetMessageW(&m,NULL,0,0))>0){TranslateMessage(&m);DispatchMessageW(&m);}
-    CloseHandle(mutexHandle);return result<0?4:(int)m.wParam;
+    uiaClose();CloseHandle(mutexHandle);return result<0?4:(int)m.wParam;
 }
 #if defined(DIALOGAWAY_HOST_TEST)
 /* Test harness supplies main. */

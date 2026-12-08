@@ -5,14 +5,14 @@ root=pathlib.Path(__file__).resolve().parent
 build=root/'build';build.mkdir(exist_ok=True)
 def call(*args): subprocess.run(args,cwd=build,check=True)
 header=(root/'miniwin.h').read_text()
-groups={'kernel32': [], 'user32': [], 'gdi32': [], 'shell32': [], 'advapi32': []}
+groups={'kernel32': [], 'user32': [], 'gdi32': [], 'shell32': [], 'advapi32': [], 'ole32': [], 'oleaut32': []}
 kernel=True
 for line in header.splitlines():
     m=re.match(r'API .+? WINAPI (\w+)\((.*)\);$',line)
     if not m: continue
     name,args=m.groups()
     if name=='RegisterClassExW': kernel=False
-    lib='advapi32' if name.startswith('Reg') and name not in ('RegisterClassExW','RegisterHotKey','RegisterWindowMessageW') else 'gdi32' if name in ('GetStockObject','CreateFontW','DeleteObject','SetBkColor','SetTextColor','SelectObject','GetTextExtentPoint32W') else 'shell32' if name=='Shell_NotifyIconW' else 'kernel32' if kernel else 'user32'
+    lib='ole32' if name in ('CoInitializeEx','CoUninitialize','CoCreateInstance') else 'oleaut32' if name in ('SysStringLen','SysFreeString') else 'advapi32' if name.startswith('Reg') and name not in ('RegisterClassExW','RegisterHotKey','RegisterWindowMessageW') else 'gdi32' if name in ('GetStockObject','CreateFontW','DeleteObject','SetBkColor','SetTextColor','SelectObject','GetTextExtentPoint32W') else 'shell32' if name=='Shell_NotifyIconW' else 'kernel32' if kernel else 'user32'
     size=0 if args=='void' else sum(8 if arg.strip()=='POINT' else 4 for arg in args.split(','))
     groups[lib].append(f'_{name}@{size}')
 libs=[]

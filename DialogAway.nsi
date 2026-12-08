@@ -1,24 +1,24 @@
-; DialogAway 1.3 - Nullsoft Scriptable Install System 3.x
+; DialogAway 1.4 - Nullsoft Scriptable Install System 3.x
 ; Compile with makensis DialogAway.nsi from this folder.
 Unicode true
 !include "MUI2.nsh"
 !include "WinVer.nsh"
 !include "LogicLib.nsh"
 
-Name "DialogAway 1.3"
-OutFile "DialogAway-1.3-Setup.exe"
+Name "DialogAway 1.4"
+OutFile "DialogAway-1.4-Setup.exe"
 InstallDir "$LOCALAPPDATA\DialogAway"
 InstallDirRegKey HKCU "Software\DialogAway" "InstallDir"
 RequestExecutionLevel user
 SetCompressor /SOLID lzma
 ShowInstDetails show
 ShowUninstDetails show
-BrandingText "DialogAway 1.3"
-VIProductVersion "1.3.0.0"
+BrandingText "DialogAway 1.4"
+VIProductVersion "1.4.0.0"
 VIAddVersionKey /LANG=1033 "ProductName" "DialogAway"
 VIAddVersionKey /LANG=1033 "FileDescription" "DialogAway setup"
-VIAddVersionKey /LANG=1033 "FileVersion" "1.3.0.0"
-VIAddVersionKey /LANG=1033 "ProductVersion" "1.3"
+VIAddVersionKey /LANG=1033 "FileVersion" "1.4.0.0"
+VIAddVersionKey /LANG=1033 "ProductVersion" "1.4"
 VIAddVersionKey /LANG=1033 "LegalCopyright" "MIT license"
 
 !define MUI_ICON "DialogAway-setup.ico"
@@ -61,14 +61,13 @@ Section "DialogAway (required)" SEC_MAIN
     SetOutPath "$INSTDIR"
     SetOverwrite on
     File "DialogAway.exe"
-    File "readme.md"
-    File "screenshot.png"
+    File /oname=README.txt "readme.md"
     File "LICENSE.txt"
     WriteUninstaller "$INSTDIR\Uninstall.exe"
     ; No elevation required; existing rules are never overwritten by setup.
     WriteRegStr HKCU "Software\DialogAway" "InstallDir" "$INSTDIR"
     WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\DialogAway" "DisplayName" "DialogAway"
-    WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\DialogAway" "DisplayVersion" "1.3"
+    WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\DialogAway" "DisplayVersion" "1.4"
     WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\DialogAway" "DisplayIcon" "$INSTDIR\DialogAway.exe,0"
     WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\DialogAway" "InstallLocation" "$INSTDIR"
     WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\DialogAway" "UninstallString" '$\"$INSTDIR\Uninstall.exe$\"'
@@ -98,8 +97,6 @@ Section "Uninstall"
     DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "DialogAway"
     keep_startup:
     Delete "$INSTDIR\DialogAway.exe"
-    Delete "$INSTDIR\readme.md"
-    Delete "$INSTDIR\screenshot.png"
     Delete "$INSTDIR\README.txt"
     Delete "$INSTDIR\LICENSE.txt"
     Delete "$INSTDIR\Uninstall.exe"

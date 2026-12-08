@@ -24,5 +24,5 @@ if errorlevel 1 (
   pause
   exit /b 1
 )
-echo Created DialogAway-1.3-Setup.exe
+echo Created DialogAway-1.4-Setup.exe
 pause
