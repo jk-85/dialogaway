@@ -90,6 +90,7 @@ API UINT WINAPI RegisterWindowMessageW(LPCWSTR);
 API UINT WINAPI SetTimer(HWND,UINT,UINT,LPVOID);
 API BOOL WINAPI KillTimer(HWND,UINT);
 API BOOL WINAPI GetMessageW(MSG*,HWND,UINT,UINT);
+API short WINAPI GetKeyState(int);
 API BOOL WINAPI TranslateMessage(const MSG*);
 API LRESULT WINAPI DispatchMessageW(const MSG*);
 API void WINAPI PostQuitMessage(int);
@@ -169,6 +170,7 @@ API void WINAPI SysFreeString(WCHAR*);
 #define WM_DESTROY 2
 #define WM_SIZE 5
 #define WM_CLOSE 0x10
+#define WM_KEYDOWN 0x100
 #define WM_GETTEXT 0x0d
 #define WM_SETFONT 0x30
 #define WM_COMMAND 0x111
@@ -210,6 +212,8 @@ API void WINAPI SysFreeString(WCHAR*);
 #define MB_ICONINFORMATION 0x40
 #define MB_DEFBUTTON2 0x100
 #define IDYES 6
+#define VK_CONTROL 0x11
+#define VK_F4 0x73
 #define VK_F8 0x77
 #define MOD_NOREPEAT 0x4000
 #define SMTO_BLOCK 1

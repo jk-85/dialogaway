@@ -471,7 +471,7 @@ static LRESULT CALLBACK wndProc(HWND h,UINT msg,WPARAM w,LPARAM l) {
     case WM_TIMER:if(w==TIMER_SCAN)scan();return 0;
     case WM_SIZE:if(w==SIZE_MINIMIZED)hideToTray();return 0;
     case WM_TRAY:if(l==WM_LBUTTONUP||l==WM_LBUTTONDBLCLK)restore();else if(l==WM_RBUTTONUP)trayMenu();return 0;
-    case WM_CLOSE:DestroyWindow(h);return 0;
+    case WM_CLOSE:hideToTray();return 0;
     case WM_DESTROY:KillTimer(h,TIMER_SCAN);UnregisterHotKey(h,PICK_HOTKEY);if(trayAdded)Shell_NotifyIconW(NIM_DELETE,&tray);if(guiFont)DeleteObject(guiFont);PostQuitMessage(0);return 0;
     default:return DefWindowProcW(h,msg,w,l);
     }
@@ -498,7 +498,10 @@ static int run(void) {
     if(!addTray()||!storageOK||argumentIs(L"--show")) {ShowWindow(h,SW_SHOW);UpdateWindow(h);}
     if(!storageOK)errorBox(L"DialogAway.rules cannot be read or is invalid. No clicks will be sent. Move the rules file to a safe location or use a writable folder, then restart.");
     if(!SetTimer(h,TIMER_SCAN,CLICK_INTERVAL,NULL)) {restore();paused=TRUE;refreshList(selected());errorBox(L"Could not start the monitoring timer. Restart DialogAway to try again.");}
-    while((result=GetMessageW(&m,NULL,0,0))>0){TranslateMessage(&m);DispatchMessageW(&m);}
+    while((result=GetMessageW(&m,NULL,0,0))>0){
+        if(m.message==WM_KEYDOWN&&m.wParam==VK_F4&&(GetKeyState(VK_CONTROL)&0x8000)){hideToTray();continue;}
+        TranslateMessage(&m);DispatchMessageW(&m);
+    }
     uiaClose();CloseHandle(mutexHandle);return result<0?4:(int)m.wParam;
 }
 #if defined(DIALOGAWAY_HOST_TEST)
